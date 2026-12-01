@@ -537,3 +537,84 @@ def sector_quadrant_card(ind: pd.DataFrame, zt: pd.DataFrame, out_path):
     _footer(fig, "同花顺行业板块、东方财富涨停池（经 akshare）；涨停池行业分类与同花顺不完全一致")
     fig.savefig(out_path, dpi=DPI)
     plt.close(fig)
+
+
+# ------------------------------------------------------------------ 板块轮动
+QUAD_COL = {"领先": T["up"], "改善": T["accent"], "转弱": "#8a93a3", "落后": T["down"]}
+
+
+def rotation_card(rot: dict, out_path):
+    """左：相对轮动图（横轴 20 日超额、纵轴 5 日超额，尾巴 = 5 个交易日前的位置）。右：六大风格的超额收益。"""
+    t = rot["table"]
+    fig = plt.figure(figsize=(10, 6.6), dpi=DPI)
+    _header(fig, "板块轮动", f"轮动到哪了：{rot['verdict']}",
+            f"申万一级 31 个行业，截至 {rot['asof']} ｜ 超额 = 行业涨幅 − 31 行业等权平均 ｜ 灰线尾巴 = 5 个交易日前的位置")
+    ax = fig.add_axes([0.07, 0.1, 0.6, 0.74])
+    x, y = t["ex20"], t["ex5"]
+    allx = pd.concat([x, t["ex20_prev"]])
+    ally = pd.concat([y, t["ex5_prev"]])
+
+    def lims(v):
+        a = max(abs(v.min()), abs(v.max()), 1) * 1.12
+        return -a, a
+    ax.set_xlim(*lims(allx))
+    ax.set_ylim(*lims(ally))
+    for i, r in t.iterrows():
+        ax.plot([r.ex20_prev, r.ex20], [r.ex5_prev, r.ex5], color=T["grid"], lw=0.8, alpha=0.6, zorder=2)
+    ax.scatter(x, y, s=40, c=[QUAD_COL[q] for q in t["quad"]], edgecolor=T["panel"], linewidth=1.4, zorder=3)
+    ax.axhline(0, color=T["text2"], lw=0.8)
+    ax.axvline(0, color=T["text2"], lw=0.8)
+    for tx, ty, txt, ha, va, q in ((0.98, 0.97, "领先 · 主线", "right", "top", "领先"),
+                                   (0.02, 0.97, "改善 · 新轮动方向", "left", "top", "改善"),
+                                   (0.98, 0.03, "转弱 · 退潮", "right", "bottom", "转弱"),
+                                   (0.02, 0.03, "落后 · 冷门", "left", "bottom", "落后")):
+        ax.text(tx, ty, txt, transform=ax.transAxes, ha=ha, va=va, fontsize=9, color=QUAD_COL[q], weight="bold")
+    xl = ax.get_xlim()[1] - ax.get_xlim()[0]
+    yl = ax.get_ylim()[1] - ax.get_ylim()[0]
+    # 只标结论里提到的行业（主线/新方向/退潮各前几名 + 最弱两个），其余看数据表
+    pick = list(dict.fromkeys(rot["lead"][:4] + rot["improve"][:4] + rot["fade"][:3] + rot["turned"][:3]
+                              + t.nsmallest(2, "ex5").index.tolist()))
+    # 已占用的框（数据坐标）：先放所有点，标签不压点
+    boxes = [(px - xl * 0.008, py - yl * 0.012, xl * 0.016, yl * 0.024) for px, py in zip(x, y)]
+
+    def free(x0, y0, w, h):
+        return all(x0 + w < a or x0 > a + aw or y0 + h < b or y0 > b + bh for a, b, aw, bh in boxes)
+    for name in sorted(pick, key=lambda n: -abs(t.loc[n, "ex5"])):
+        px, py = t.loc[name, "ex20"], t.loc[name, "ex5"]
+        w, h = len(name) * xl * 0.019 + xl * 0.01, yl * 0.036
+        for dx, dy in ((1, 0), (-1, 0), (1, 1), (-1, 1), (1, -1), (-1, -1), (1, 2), (-1, 2), (1, -2), (-1, -2)):
+            x0 = px + xl * 0.012 if dx > 0 else px - xl * 0.012 - w
+            y0 = py - h / 2 + dy * h
+            if free(x0, y0, w, h):
+                break
+        boxes.append((x0, y0, w, h))
+        ax.annotate(name, (px, py), xytext=(x0 if dx > 0 else x0 + w, y0 + h / 2), fontsize=8, color=T["text"],
+                    va="center", ha="left" if dx > 0 else "right", zorder=4,
+                    arrowprops=dict(arrowstyle="-", color=T["text2"], lw=0.5, alpha=0.7) if dy else None)
+    ax.set_xlabel("近 20 个交易日超额收益（%）→ 中期强弱", fontsize=8.5)
+    ax.set_ylabel("近 5 个交易日超额收益（%）→ 短期动量", fontsize=8.5)
+    _style_ax(ax)
+    ax.grid(axis="y", color=T["grid"], lw=0.6)
+
+    # 右：风格（行业簇）超额
+    c = rot["clusters"][::-1]
+    ax2 = fig.add_axes([0.80, 0.34, 0.175, 0.50])
+    yy = range(len(c))
+    ax2.barh([i + 0.2 for i in yy], c["ex5"], height=0.38, color=T["accent"], edgecolor=T["panel"], lw=1.5, label="近 5 日")
+    ax2.barh([i - 0.2 for i in yy], c["ex20"], height=0.38, color="#8a93a3", edgecolor=T["panel"], lw=1.5, label="近 20 日")
+    ax2.set_yticks(list(yy))
+    ax2.set_yticklabels(c.index)
+    ax2.axvline(0, color=T["text2"], lw=0.8)
+    ax2.set_title("风格超额收益（%）", fontsize=9.5, color=T["text2"], loc="left")
+    ax2.legend(fontsize=7.5, frameon=False, loc="upper left", labelcolor=T["text2"], bbox_to_anchor=(-0.05, -0.07), ncol=2,
+               handlelength=1.2, columnspacing=1)
+    _style_ax(ax2)
+    ax2.tick_params(axis="y", labelsize=8.5, colors=T["text"])
+    sp = rot["speed"]
+    fig.text(0.80, 0.205, "轮动速度", fontsize=9, color=T["text2"])
+    fig.text(0.80, 0.135, f"{sp:+.2f}", fontsize=17, weight="bold")
+    fig.text(0.875, 0.145, "近 4 周相邻两周\n行业排名相关性", fontsize=7, color=T["muted"], va="center", linespacing=1.3)
+    fig.text(0.80, 0.09, "≥0.3 主线延续 ｜ ≤0 高低切换", fontsize=7, color=T["muted"])
+    _footer(fig, "申万宏源研究 申万一级行业指数（经 akshare）")
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)

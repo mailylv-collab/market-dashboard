@@ -4,19 +4,22 @@ from __future__ import annotations
 import html
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import charts, fetch, news, story
 from .config import DISCLAIMER, FUNDS_13F, OUTPUT_DIR, THEME as T, TOP_N_13F
 
 e = html.escape
 
-# 新闻主题 → 影响的章节
+# 新闻主题 → 传导到哪一节。这里的顺序只决定一条新闻命中多个主题时归哪个；页面上按"本期新闻强度"动态排序。
+# 按传导路径分：宏观政策和监管托底主要影响大盘水位；产业催化决定板块轮动；外部与美联储经汇率、风险偏好传导。
 THEMES = [
-    ("政策与监管", {"货币政策", "顶层政策", "监管", "托市资金", "资本市场制度"}, "资金面、A 股盘面", "s2"),
-    ("外部与地缘", {"中美与出口管制", "贸易与制裁", "地缘", "汇率"}, "外部环境", "s1"),
-    ("美联储与宏观数据", {"美联储", "利率决议", "宏观数据"}, "外部环境、资金面", "s1"),
-    ("公司与行业", {"个股风险", "并购重组", "业绩", "回购增持", "减持", "科技", "市场异动"}, "板块结构", "s4"),
+    ("宏观政策", {"货币政策", "财政政策", "顶层政策"}, "资金面、大盘", "s2"),
+    ("监管与托底资金", {"监管", "托市资金", "资本市场制度", "市场异动"}, "盘面情绪", "s3"),
+    ("中美与地缘", {"中美与出口管制", "贸易与制裁", "地缘", "汇率"}, "外部环境", "s1"),
+    ("美联储与海外数据", {"美联储", "利率决议", "宏观数据"}, "外部环境、资金面", "s1"),
+    ("产业与科技催化", {"产业政策", "科技", "行业景气"}, "板块轮动", "s4"),  # 放在中美之后：出口管制类归中美
+    ("公司事件", {"个股风险", "并购重组", "业绩", "回购增持", "减持"}, "个股", "s4"),
 ]
 
 SECTIONS = [  # id, 编号, 标题, 要回答的问题, 判断键
@@ -134,13 +137,25 @@ def render(snap: story.Snapshot, do_13f: bool) -> dict:
     if snap.indices:
         run("A股盘面", t3)
 
-    # 04 结构
+    # 04 结构：先看轮动（多日），再看今天
+    def t4r():
+        charts.rotation_card(snap.rotation, O / "rotation.png")
+        out["s4"]["imgs"].append("rotation.png")
+    if snap.rotation:
+        run("板块轮动", t4r)
+
     def t4():
         charts.sector_quadrant_card(snap.industries, snap.zt, O / "sectors.png")
         out["s4"]["imgs"].append("sectors.png")
-        ind = snap.industries.sort_values("涨跌幅", ascending=False)
-        out["s4"]["table"] = _table(["行业", "涨跌幅", "净流入(亿)", "领涨股"],
-                                    [[r.板块, f"{r.涨跌幅:+.2f}%", f"{r.净流入:+.2f}", r.领涨股] for r in ind.itertuples()])
+        if snap.rotation:
+            t = snap.rotation["table"].sort_values("ex5", ascending=False)
+            out["s4"]["table"] = _table(["申万行业", "风格", "象限", "一周前", "20日超额", "5日超额", "今日", "拥挤度"],
+                                        [[i, r.cluster, r.quad, r.quad_prev, f"{r.ex20:+.1f}%", f"{r.ex5:+.1f}%",
+                                          f"{r.r1:+.2f}%", f"{r.crowd:.2f}"] for i, r in t.iterrows()])
+        else:
+            ind = snap.industries.sort_values("涨跌幅", ascending=False)
+            out["s4"]["table"] = _table(["行业", "涨跌幅", "净流入(亿)", "领涨股"],
+                                        [[r.板块, f"{r.涨跌幅:+.2f}%", f"{r.净流入:+.2f}", r.领涨股] for r in ind.itertuples()])
     if len(snap.industries):
         run("板块结构", t4)
 
@@ -173,35 +188,68 @@ def _dedupe(items: list[dict]) -> list[dict]:
     return out
 
 
-def events_html(items: list[dict]) -> tuple[str, str]:
-    items = _dedupe(items)
-    cols, counts, used = [], [], set()
+def _li(it: dict) -> str:
+    title = (f"<a href='{e(it['url'])}' target=_blank rel=noopener>{e(it['title'])}</a>" if it["url"] else e(it["title"]))
+    return (f"<li><span class='lv {it['level']}'>{it['level']}</span><div><div class=nt>{title}</div>"
+            f"<div class=nm>{e(it['source'])} · {e(it['ts'][5:16])}</div></div></li>")
+
+
+def events_html(items7: list[dict]) -> tuple[str, str]:
+    """items7：近 7 天所有带主题标签、分数 ≥2 的新闻。每个主题先看 24 小时，没有就退到 7 天。
+    主题按强度（24 小时内前 3 条分数之和；空则用 7 天的打五折）排序，不预设哪类最重要。"""
+    items7 = _dedupe(items7)
+    cut = news._fmt(news.bj_now() - timedelta(hours=24))
+    groups, used = [], set()
     for name, tags, impact, sid in THEMES:
-        sel = [it for it in items if it["id"] not in used and tags & set(it["tags"].split(","))]
+        sel = [it for it in items7 if it["id"] not in used and tags & set(it["tags"].split(","))]
         used |= {it["id"] for it in sel}  # 每条新闻只归入第一个匹配的主题
-        counts.append(f"{name} {len(sel)}")
-        lis = []
-        for it in sel[:8]:
-            title = (f"<a href='{e(it['url'])}' target=_blank rel=noopener>{e(it['title'])}</a>" if it["url"]
-                     else e(it["title"]))
-            lis.append(f"<li><span class='lv {it['level']}'>{it['level']}</span><div><div class=nt>{title}</div>"
-                       f"<div class=nm>{e(it['source'])} · {e(it['ts'][5:16])}</div></div></li>")
-        body = "".join(lis) or "<li class=empty>近 24 小时无</li>"
-        cols.append(f"<div class=evcol><div class=evh><b>{e(name)}</b><a href='#{sid}' class=imp>→ 影响{e(impact)}</a></div>"
-                    f"<ul>{body}</ul></div>")
-    n0 = sum(1 for it in items if it["level"] == "P0")
-    lead = f"近 24 小时 P0 突发 {n0} 条、P1 重要 {len(items) - n0} 条；" + "，".join(counts) + "。"
+        d1 = [it for it in sel if it["ts"] >= cut]
+        strength = sum(it["score"] for it in d1[:3]) if d1 else 0.5 * sum(it["score"] for it in sel[:3])
+        groups.append((strength, name, impact, sid, d1, sel))
+    groups.sort(key=lambda g: -g[0])
+    cols, hot, quiet = [], [], []
+    for strength, name, impact, sid, d1, sel in groups:
+        if d1:
+            body, win = "".join(_li(it) for it in d1[:8]), f"近 24 小时 {len(d1)} 条"
+            hot.append(f"{name} {len(d1)}")
+        elif sel:
+            body = "<li class=empty>近 24 小时无，以下为近 7 天</li>" + "".join(_li(it) for it in sel[:6])
+            win = f"近 7 天 {len(sel)} 条"
+            quiet.append(name)
+        else:
+            body, win = "<li class=empty>近 7 天无</li>", "近 7 天 0 条"
+            quiet.append(name)
+        cols.append(f"<div class=evcol><div class=evh><b>{e(name)}</b><span class=win>{win}</span>"
+                    f"<a href='#{sid}' class=imp>→ 影响{e(impact)}</a></div><ul>{body}</ul></div>")
+    top = groups[0][1] if groups and groups[0][0] > 0 else "无"
+    lead = (f"本期新闻最集中的是「{top}」。近 24 小时：{'，'.join(hot) or '各主题均无重要新闻'}"
+            + (f"；{'、'.join(quiet)}近 24 小时无新消息，显示近 7 天。" if quiet else "。")
+            + "主题按本期新闻强度排序，不预设哪一类最重要。")
     return f"<div class=evgrid>{''.join(cols)}</div>", lead
 
 
+def rotation_why_html(rot: dict, items7: list[dict]) -> str:
+    """"为什么轮动到这里"：新轮动方向和主线行业，各配近 7 天相关新闻。"""
+    from . import rotation
+    rows = []
+    pool = news.recent(hours=24 * 7, levels=("P0", "P1", "P2"))  # 行业新闻多是 P2，这里用全部
+    for ind, q, hits in rotation.why(rot, _dedupe(pool)):
+        news_html = "".join(f"<div class=nt>· {e(it['title'][:70])} <span class=nm>{e(it['source'])} {e(it['ts'][5:10])}</span></div>"
+                            for it in hits) or "<div class=nm>近 7 天新闻里没找到直接相关的消息（可能是资金面或补涨驱动）</div>"
+        rows.append(f"<li><span class='qd {q}'>{q}</span><b>{e(ind)}</b><div>{news_html}</div></li>")
+    if not rows:
+        return ""
+    return f"<div class=why><div class=evh><b>为什么轮动到这里</b><span class=win>近 7 天相关新闻（关键词匹配）</span></div><ul>{''.join(rows)}</ul></div>"
+
+
 # ------------------------------------------------------------------ 页面
-def write(snap: story.Snapshot, parts: dict, items: list[dict]) -> None:
+def write(snap: story.Snapshot, parts: dict, items: list[dict], items7: list[dict]) -> None:
     now = news.bj_now().strftime("%Y-%m-%d %H:%M")
     ts = int(datetime.now().timestamp())
     temp = snap.temperature
     word = story.level_word(temp) if temp == temp else "—"
     tcol = charts.heat_color(temp) if temp == temp else T["muted"]
-    ev_html, ev_lead = events_html(items)
+    ev_html, ev_lead = events_html(items7)
     leads = dict(snap.takeaways)
     leads["事件"] = ev_lead
 
@@ -227,6 +275,11 @@ def write(snap: story.Snapshot, parts: dict, items: list[dict]) -> None:
                 content = "<p class=note>未设置 SEC_USER_AGENT，13F 暂未启用。</p>"
             else:
                 content = "".join(f"<img src='{f}?v={ts}' alt='{e(title)}' loading=lazy>" for f in imgs)
+            if sid == "s4" and snap.rotation:
+                pos = content.find("<img", 5)  # 轮动图之后、今日四象限之前插入"为什么"和今日一句话
+                mid = rotation_why_html(snap.rotation, items7) + (
+                    f"<p class=lead>{e(snap.takeaways['结构今日'])}</p>" if "结构今日" in snap.takeaways else "")
+                content = content[:pos] + mid + content[pos:] if pos > 0 else content + mid
             lead = leads.get(k, "") if k else ("13F 为季度数据，最多延迟 45 天，只含美股多头；用来观察长线资金方向，不适合短线。"
                                               if sid == "s6" else "")
         extra = "".join(f"<details><summary>展开：{e(t)}</summary><img src='{f}?v={ts}' alt='{e(t)}' loading=lazy></details>"
@@ -275,7 +328,11 @@ th{{color:{T['muted']};font-weight:normal}} a{{color:#86b6ef}} .note{{font-size:
 .evgrid{{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}}
 .evcol{{background:{T['panel']};border:1px solid {T['panel_edge']};border-radius:10px;padding:12px 14px}}
 .evh{{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid {T['panel_edge']};padding-bottom:6px}}
-.imp{{font-size:12px;text-decoration:none}}
+.imp{{font-size:12px;text-decoration:none}} .win{{font-size:11.5px;color:{T['muted']};margin-left:auto;margin-right:10px}}
+.why{{background:{T['panel']};border:1px solid {T['panel_edge']};border-radius:10px;padding:12px 14px;margin:6px 0 10px}}
+.why ul{{list-style:none;margin:0;padding:0}} .why li{{display:grid;grid-template-columns:3.4em 5.5em 1fr;gap:8px;align-items:baseline;padding:7px 0;border-bottom:1px solid {T['panel_edge']}}}
+.why li:last-child{{border:0}} .qd{{font-size:11.5px;font-weight:bold;border-radius:4px;padding:0 6px;color:#14161a;text-align:center}}
+.qd.领先{{background:{T['up']}}} .qd.改善{{background:{T['accent']}}}
 .evcol ul{{list-style:none;margin:0;padding:0;max-height:330px;overflow:auto}}
 .evcol li{{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid {T['panel_edge']}}} .evcol li:last-child{{border:0}}
 .evcol li.empty{{color:{T['muted']};font-size:13px}}
@@ -319,7 +376,8 @@ def build(do_13f: bool = True, telegram: bool = False, slow_news: bool = False) 
     _, nerr = news.collect(slow=slow_news)
     snap.errors += [f"新闻源 {x}" for x in nerr]
     items = news.recent(hours=24)
-    write(snap, parts, items)
+    items7 = [it for it in news.recent(hours=24 * 7, levels=("P0", "P1", "P2")) if it["tags"] and it["score"] >= 2]
+    write(snap, parts, items, items7)
     caps = captions(snap)
     (OUTPUT_DIR / "telegram_captions.json").write_text(
         json.dumps([{"png": p, "caption": c} for p, c in caps], ensure_ascii=False, indent=2), encoding="utf-8")

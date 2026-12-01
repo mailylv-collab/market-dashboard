@@ -5,7 +5,7 @@
   1 外部环境   海外是顺风还是逆风？   → 美股、波动率、美债、美元、人民币、中美利差、原油
   2 资金面     钱从哪来？             → 美联储净流动性、国内资金利率、融资余额
   3 A 股盘面   市场怎么走？           → 指数、涨跌家数、涨停与连板梯队
-  4 板块结构   钱去了哪？             → 行业四象限（涨跌幅 × 资金净流入）、涨停集中行业
+  4 板块结构   钱去了哪？             → 轮动图（申万 31 行业 20 日 × 5 日超额）、风格、今日行业四象限
   5 事件驱动   为什么动？             → 新闻按主题归类，并标注它影响哪一节
   6 聪明钱     长线资金在做什么？     → 13F 季度持仓变化
 
@@ -53,6 +53,7 @@ class Snapshot:
     zb: pd.DataFrame = field(default_factory=pd.DataFrame)
     industries: pd.DataFrame = field(default_factory=pd.DataFrame)
     h41: pd.DataFrame | None = None
+    rotation: dict | None = None                   # 板块轮动（见 rotation.py）
     errors: list = field(default_factory=list)
     gauges: list = field(default_factory=list)     # 温度计行
     temperature: float = float("nan")
@@ -104,6 +105,10 @@ def gather() -> Snapshot:
     ind = _try(snap, "行业板块", cn.industries)
     if ind is not None:
         snap.industries = ind
+    sw = _try(snap, "申万行业", cn.sw_industry_daily)
+    if sw is not None:
+        from . import rotation
+        snap.rotation = _try(snap, "板块轮动", lambda: rotation.analyze(sw))
     if snap.indices:
         snap.asof = max(df.index[-1] for _, df in snap.indices).strftime("%Y-%m-%d")
     analyze(snap)
@@ -232,3 +237,9 @@ def analyze(snap: Snapshot) -> None:
         V["结构"] = "轮动" if 0.3 < n_up / max(1, len(ind)) < 0.7 else ("普涨" if n_up > len(ind) * 0.7 else "普跌")
     except Exception:
         pass
+    # 轮动判断优先：它回答"钱正在往哪转"，比单日涨跌更有信息量
+    if snap.rotation:
+        if "结构" in T:
+            T["结构今日"] = "今日：" + T["结构"]
+        T["结构"] = snap.rotation["text"]
+        V["结构"] = snap.rotation["verdict"]

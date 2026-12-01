@@ -49,3 +49,31 @@ def test_net_liquidity(monkeypatch):
     monkeypatch.setattr(fetch, "fred_series", lambda sid: pd.Series(data[sid], index=idx, name=sid))
     df = fetch.h41_frame({"assets": ("WALCL", ""), "reserves": ("WRBWFRBL", ""), "tga": ("WDTGAL", ""), "rrp": ("WLRRAL", "")})
     assert list(df["net_liq"]) == [85, 75]
+
+
+def test_monetary_rules_china_only_and_routine_downgraded():
+    from mdash.news import classify
+    assert classify("央行宣布降准0.5个百分点")[0] == "P0"
+    assert classify("LPR报价出炉：1年期维持3.0%")[0] == "P1"
+    assert "货币政策" not in classify("交易员押注美联储最快于2027年底降息")[2]
+
+
+def test_rotation_quadrants():
+    import numpy as np
+    import pandas as pd
+    from mdash import rotation
+    days = pd.bdate_range("2026-01-01", periods=70)
+    names = list(rotation.CLUSTER_OF)[:31]
+    rows = []
+    for k, n in enumerate(names):
+        drift = 0.004 if n == "电子" else (-0.004 if n == "银行" else 0.0)
+        px = 1000 * np.cumprod(1 + drift + np.sin(np.arange(70) / 7 + k) * 0.001)
+        if n == "煤炭":  # 前弱后强 = 改善
+            px = 1000 * np.cumprod(np.r_[np.full(64, 0.99), np.full(6, 1.005)])
+        rows += [{"发布日期": d, "指数名称": n, "收盘指数": v, "成交额占比": 1.0} for d, v in zip(days, px)]
+    rot = rotation.analyze(pd.DataFrame(rows))
+    t = rot["table"]
+    assert t.loc["电子", "quad"] == "领先"
+    assert t.loc["煤炭", "quad"] == "改善"
+    assert t.loc["银行", "ex20"] < 0
+    assert rot["verdict"] in ("主线延续", "温和轮动", "高低切换")

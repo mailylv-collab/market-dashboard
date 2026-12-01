@@ -124,6 +124,19 @@ def shibor_overnight() -> pd.Series:
     return s.dropna().sort_index()
 
 
+def sw_industry_daily(days: int = 150) -> pd.DataFrame:
+    """申万一级行业（31 个）日线：收盘指数、成交额占比等。一次请求拿全部行业，用于判断板块轮动。"""
+    import akshare as ak
+    end = date.today() + timedelta(days=1)
+    start = end - timedelta(days=days)
+    df = _retry(lambda: ak.index_analysis_daily_sw(symbol="一级行业", start_date=start.strftime("%Y%m%d"),
+                                                  end_date=end.strftime("%Y%m%d")))
+    df["发布日期"] = pd.to_datetime(df["发布日期"])
+    for c in ("收盘指数", "成交额占比", "涨跌幅"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    return df
+
+
 def usdcny_mid(days: int = 400) -> pd.Series:
     """人民币兑美元中间价（1 美元 = x 元），来自中国银行牌价页。"""
     import akshare as ak

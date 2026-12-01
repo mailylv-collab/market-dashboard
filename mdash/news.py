@@ -35,11 +35,16 @@ def _fmt(dt: datetime) -> str:
 # “只看标题”用于容易被正文顺带提及而误判的规则（如政治局、战争）。
 RULES = [
     # 国内政策 / 监管
-    (r"降准|降息|LPR|存款准备金率|MLF", 8, "货币政策", True),
+    (r"^(?!.*(美联储|美国|欧洲央行|欧央行|日本央行|日银|英国央行|英央行|澳洲联储|加拿大央行|印度央行|俄罗斯央行|土耳其|韩国央行|瑞士央行|Fed)).*(降准|降息|下调.{0,8}(LPR|利率|准备金))", 8, "货币政策", True),  # 只算国内；海外央行另有规则
+    (r"^(?!.*(美联储|美国|欧洲央行|欧央行|日本央行|日银|英国央行|英央行|澳洲联储|加拿大央行|印度央行|俄罗斯央行|土耳其|韩国央行|瑞士央行|Fed)).*(LPR|MLF|存款准备金率|逆回购操作|买断式逆回购)", 4, "货币政策", True),  # 例行操作/报价：P1 级
     (r"中央政治局|政治局会议|中央经济工作会议|国务院常务会议|国常会", 7, "顶层政策", True),
-    (r"证监会|金融监管总局|国家金融监督管理总局|央行|人民银行", 3, "监管", True),
+    (r"证监会|金融监管总局|国家金融监督管理总局|人民银行|^(?!.*(美联储|美国|欧洲央行|欧央行|日本央行|日银|英国央行|英央行|澳洲联储|加拿大央行|印度央行|俄罗斯央行|土耳其|韩国央行|瑞士央行|Fed)).*央行", 3, "监管", True),
     (r"印花税|平准基金|中央汇金|汇金.*增持|国家队|险资入市", 8, "托市资金", True),
     (r"IPO.*(暂停|收紧|放缓)|减持新规|退市新规|程序化交易", 6, "资本市场制度", False),
+    (r"财政部|特别国债|专项债|赤字率|财政政策|化债", 3, "财政政策", True),
+    (r"工信部|发改委|发展改革委|商务部|国资委|国家能源局|以旧换新|设备更新|行动方案|指导意见|实施方案|产业政策|新质生产力",
+     2, "产业政策", True),
+    (r"涨价|提价|供不应求|订单.*(大增|创新高)|出货量|销量.*(增|创)|价格.*(上涨|创新高)", 1, "行业景气", True),
     (r"立案调查|行政处罚|退市风险|终止上市", 4, "个股风险", True),
     (r"重大资产重组|借壳|控制权变更|要约收购", 4, "并购重组", True),
     (r"进展(的)?公告|提示性公告|问询函.*回复", -3, None, True),   # 进展类公告降级
@@ -169,12 +174,20 @@ def src_cninfo(day: date | None = None):
     return out
 
 
-def src_cctv(day: date | None = None):
+def src_cctv(day: date | None = None, back: int = 7):
+    """新闻联播：默认补齐近 7 天（已入库的按 id 去重），保证"近 7 天"里的政策类不因库新而空着。"""
     import akshare as ak
-    d = day or bj_now().date() - timedelta(days=1)
-    df = ak.news_cctv(date=d.strftime("%Y%m%d"))
-    return [_item("新闻联播", "CN", r.title, r.content, "https://tv.cctv.com/lm/xwlb/", d.isoformat())
-            for r in df.itertuples()]
+    end = day or bj_now().date() - timedelta(days=1)
+    out = []
+    for i in range(back):
+        d = end - timedelta(days=i)
+        try:
+            df = ak.news_cctv(date=d.strftime("%Y%m%d"))
+        except Exception:
+            continue
+        out += [_item("新闻联播", "CN", r.title, r.content, "https://tv.cctv.com/lm/xwlb/", d.isoformat())
+                for r in df.itertuples()]
+    return out
 
 
 FAST_SOURCES = [src_cls, src_em, src_fed, src_federal_register]
