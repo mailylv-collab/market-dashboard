@@ -44,7 +44,7 @@ RULES = [
     (r"重大资产重组|借壳|控制权变更|要约收购", 4, "并购重组", True),
     (r"进展(的)?公告|提示性公告|问询函.*回复", -3, None, True),   # 进展类公告降级
     (r"业绩预告|业绩快报|预增|预亏|扭亏", 2, "业绩", True),
-    (r"回购|增持", 1, "回购增持", True),
+    (r"(?<!逆)回购|增持", 1, "回购增持", True),
     (r"减持", 1, "减持", True),
     # 外部冲击 / 中美
     (r"实体清单|Entity List|出口管制|export control|对华", 7, "中美与出口管制", True),
@@ -129,9 +129,10 @@ def src_fed():
         t, link = it.findtext("title", ""), it.findtext("link", "")
         pub = it.findtext("pubDate", "")
         try:
-            ts = _fmt(datetime.strptime(pub[:25], "%a, %d %b %Y %H:%M:%S") + timedelta(hours=8))
-        except ValueError:
-            ts = pub
+            from email.utils import parsedate_to_datetime
+            ts = _fmt(parsedate_to_datetime(pub).astimezone(BJ).replace(tzinfo=None))
+        except (TypeError, ValueError):
+            continue  # 时间解析不了就不收，避免旧闻被当成新闻
         out.append(_item("美联储", "US", t, it.findtext("description", ""), link, ts))
     return out[:30]
 
@@ -220,7 +221,7 @@ def recent(hours: int = 24, levels=("P0", "P1")) -> list[dict]:
     con = _db()
     con.row_factory = sqlite3.Row
     since = _fmt(bj_now() - timedelta(hours=hours))
-    q = (f"SELECT * FROM items WHERE ts>=? AND level IN ({','.join('?' * len(levels))}) "
+    q = (f"SELECT * FROM items WHERE ts GLOB '[0-9]*' AND ts>=? AND level IN ({','.join('?' * len(levels))}) "
          "ORDER BY level, score DESC, ts DESC")
     rows = [dict(r) for r in con.execute(q, (since[:10] if hours >= 24 else since, *levels))]
     con.close()
@@ -231,7 +232,7 @@ def unpushed_p0() -> list[dict]:
     con = _db()
     con.row_factory = sqlite3.Row
     since = _fmt(bj_now() - timedelta(hours=36))[:10]  # 只推近期发布的，避免旧闻被当成突发
-    rows = [dict(r) for r in con.execute("SELECT * FROM items WHERE level='P0' AND pushed=0 AND ts>=? ORDER BY ts", (since,))]
+    rows = [dict(r) for r in con.execute("SELECT * FROM items WHERE level='P0' AND pushed=0 AND ts GLOB '[0-9]*' AND ts>=? ORDER BY ts", (since,))]
     con.close()
     return rows
 

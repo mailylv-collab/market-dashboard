@@ -89,3 +89,48 @@ def margin_sse(days: int = 400) -> pd.Series:
     s = pd.Series(pd.to_numeric(df["融资余额"], errors="coerce").values,
                   index=pd.to_datetime(df["信用交易日期"].astype(str)), name="融资余额").sort_index()
     return s.dropna()
+
+
+def limit_pools(day: date | None = None) -> tuple[pd.DataFrame, pd.DataFrame, str]:
+    """涨停池 + 炸板池（同一交易日）。返回 (涨停, 炸板, 日期 YYYYMMDD)。"""
+    import akshare as ak
+    zt = limit_up_pool(day)
+    d = zt.attrs.get("date", "")
+    zb = pd.DataFrame()
+    if d:
+        try:
+            zb = ak.stock_zt_pool_zbgc_em(date=d)
+        except Exception:
+            pass
+    return zt, zb, d
+
+
+def bond_yields(days: int = 400) -> pd.DataFrame:
+    """中美国债收益率（%）：cn10, us10, cn2, us2，日频。"""
+    import akshare as ak
+    start = (date.today() - timedelta(days=days)).strftime("%Y%m%d")
+    df = _retry(lambda: ak.bond_zh_us_rate(start_date=start))
+    df = df.rename(columns={"日期": "date", "中国国债收益率10年": "cn10", "美国国债收益率10年": "us10",
+                            "中国国债收益率2年": "cn2", "美国国债收益率2年": "us2"})
+    df["date"] = pd.to_datetime(df["date"])
+    return df.set_index("date")[["cn10", "us10", "cn2", "us2"]].astype(float)
+
+
+def shibor_overnight() -> pd.Series:
+    """Shibor 隔夜（%），日频。"""
+    import akshare as ak
+    df = _retry(lambda: ak.rate_interbank(market="上海银行同业拆借市场", symbol="Shibor人民币", indicator="隔夜"))
+    s = pd.Series(pd.to_numeric(df["利率"], errors="coerce").values, index=pd.to_datetime(df["报告日"]), name="Shibor隔夜")
+    return s.dropna().sort_index()
+
+
+def usdcny_mid(days: int = 400) -> pd.Series:
+    """人民币兑美元中间价（1 美元 = x 元），来自中国银行牌价页。"""
+    import akshare as ak
+    end = date.today() + timedelta(days=1)
+    start = date.today() - timedelta(days=days)
+    df = _retry(lambda: ak.currency_boc_sina(symbol="美元", start_date=start.strftime("%Y%m%d"),
+                                             end_date=end.strftime("%Y%m%d")))
+    s = pd.Series(pd.to_numeric(df["央行中间价"], errors="coerce").values / 100, index=pd.to_datetime(df["日期"]),
+                  name="USDCNY")
+    return s.dropna().sort_index()

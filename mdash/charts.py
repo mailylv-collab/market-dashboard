@@ -316,3 +316,224 @@ def cn_sector_card(ind: pd.DataFrame, top_n: int, out_path) -> dict:
     fig.savefig(out_path, dpi=DPI)
     plt.close(fig)
     return {"top": top, "bot": bot, "n_up": n_up, "n": len(ind)}
+
+
+# ================================================================== v2：叙事版图卡
+def _mix(c1: str, c2: str, t: float) -> str:
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+def heat_color(h: float) -> str:
+    """0 冷（蓝）→ 50 中性（灰）→ 100 热（红）。发散色：两端两种色相，中点灰。"""
+    return _mix(T["pos"], T["muted"], h / 50) if h < 50 else _mix(T["muted"], T["neg"], (h - 50) / 50)
+
+
+def temperature_card(temp: float, word: str, gauges: list, verdicts: dict, asof: str, out_path):
+    fig = plt.figure(figsize=(10, 6.4), dpi=DPI)
+    _header(fig, "今日定调", "A 股风险偏好温度计",
+            f"交易日 {asof} ｜ 每个指标在自己近一年区间里的位置（0 = 一年最冷，100 = 一年最热），温度为等权平均")
+    # 左：温度主数
+    fig.patches.append(FancyBboxPatch((0.025, 0.08), 0.235, 0.77, boxstyle="round,pad=0,rounding_size=0.012",
+                                      transform=fig.transFigure, fc=T["panel"], ec=T["panel_edge"], lw=1, zorder=-1))
+    fig.text(0.1425, 0.79, "综合温度", ha="center", fontsize=10, color=T["text2"])
+    fig.text(0.1425, 0.62, f"{temp:.0f}", ha="center", va="center", fontsize=60, weight="bold", color=heat_color(temp))
+    fig.text(0.1425, 0.50, word, ha="center", fontsize=16, weight="bold", color=heat_color(temp))
+    # 温度条
+    ax0 = fig.add_axes([0.05, 0.43, 0.185, 0.025], zorder=5)
+    import numpy as np
+    ax0.imshow(np.linspace(0, 100, 200)[None, :], aspect="auto", extent=(0, 100, 0, 1),
+               cmap=matplotlib.colors.LinearSegmentedColormap.from_list("h", [T["pos"], T["muted"], T["neg"]]))
+    ax0.plot([temp, temp], [-0.4, 1.4], color=T["text"], lw=2, clip_on=False)
+    ax0.set_axis_off()
+    fig.text(0.05, 0.40, "冷", fontsize=8, color=T["muted"])
+    fig.text(0.235, 0.40, "热", fontsize=8, color=T["muted"], ha="right")
+    # 分节判断
+    y = 0.32
+    for k, lab in (("外部", "外部环境"), ("资金", "资金面"), ("盘面", "A 股盘面"), ("结构", "板块结构")):
+        if k in verdicts:
+            fig.text(0.05, y, lab, fontsize=9.5, color=T["text2"])
+            fig.text(0.235, y, verdicts[k], fontsize=10.5, weight="bold", ha="right")
+            y -= 0.055
+
+    # 右：指标轨道
+    groups = []
+    for g in gauges:
+        if not groups or groups[-1][0] != g["group"]:
+            groups.append((g["group"], []))
+        groups[-1][1].append(g)
+    n_rows = len(gauges) + len(groups) * 0.6
+    ax = fig.add_axes([0.375, 0.08, 0.40, 0.77])
+    ax.set_xlim(0, 100)
+    ax.set_ylim(n_rows, -0.4)
+    ax.set_axis_off()
+    yy = 0
+    for gname, items in groups:
+        ax.text(-4, yy + 0.1, {"外部": "外部环境", "资金": "资金面", "A股": "A 股"}[gname], fontsize=9, color=T["accent"],
+                weight="bold", va="center", ha="right")
+        yy += 0.6
+        for g in items:
+            ax.plot([0, 100], [yy, yy], color=T["grid"], lw=5, solid_capstyle="round", zorder=1)
+            ax.plot([50, 50], [yy - 0.25, yy + 0.25], color=T["muted"], lw=0.8, zorder=1)
+            ax.scatter([g["heat"]], [yy], s=110, color=heat_color(g["heat"]), edgecolor=T["bg"], linewidth=2, zorder=3)
+            ax.text(-4, yy, g["name"], ha="right", va="center", fontsize=9.5, color=T["text"])
+            ax.text(104, yy, f"{g['heat']:.0f}", ha="left", va="center", fontsize=9.5, weight="bold",
+                    color=heat_color(g["heat"]))
+            ax.text(114, yy, g["raw"], ha="left", va="center", fontsize=8, color=T["text2"])
+            yy += 1
+    ax.text(0, n_rows + 0.05, "冷 ←", fontsize=8, color=T["muted"], va="top")
+    ax.text(100, n_rows + 0.05, "→ 热", fontsize=8, color=T["muted"], va="top", ha="right")
+    _footer(fig, "FRED、中国银行、中国外汇交易中心、上交所、乐咕乐股、东方财富（经 akshare）；规则合成，非预测")
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+
+
+def small_multiples(items: list, out_path, tag: str, title: str, sub: str, source: str, grid=(2, 4), height=5.4):
+    """items：[{s, name, value, change, days, color?, zero?}]。每格一条线，单一色相，无双轴。"""
+    r, c = grid
+    fig, axes = plt.subplots(r, c, figsize=(10, height), dpi=DPI, squeeze=False)
+    top = 1 - 1.15 / height
+    fig.subplots_adjust(left=0.045, right=0.975, top=top, bottom=0.55 / height, hspace=0.75, wspace=0.3)
+    _header(fig, tag, title, sub)
+    import matplotlib.dates as mdates
+    for ax, it in zip(axes.flat, items):
+        s = it["s"].dropna()
+        s = s[s.index >= s.index[-1] - pd.Timedelta(days=it.get("days", 365))]
+        col = it.get("color", T["line"])
+        ax.plot(s.index, s.values, color=col, lw=1.6)
+        ax.scatter([s.index[-1]], [s.values[-1]], s=22, color=col, edgecolor=T["panel"], linewidth=1.5, zorder=3)
+        if it.get("zero"):
+            ax.axhline(0, color=T["text2"], lw=0.7)
+        ax.set_title(it["name"], fontsize=9, color=T["text2"], loc="left", pad=22)
+        ax.annotate(it["value"], (0, 1), xycoords="axes fraction", xytext=(0, 4), textcoords="offset points",
+                    fontsize=11.5, weight="bold", va="bottom")
+        ax.annotate(it["change"], (1, 1), xycoords="axes fraction", xytext=(0, 4), textcoords="offset points",
+                    fontsize=8.5, va="bottom", ha="right", color=T["text2"])
+        ax.xaxis.set_major_locator(mdates.MonthLocator(bymonth=(1, 7)))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%y-%m"))
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+        ax.tick_params(labelsize=7)
+        ax.grid(axis="y", color=T["grid"], lw=0.5)
+    for ax in list(axes.flat)[len(items):]:
+        ax.set_axis_off()
+    _footer(fig, source)
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+
+
+def cn_board_card(indices: list, breadth: dict, zt: pd.DataFrame, zb: pd.DataFrame, asof: str, takeaway: str, out_path):
+    fig = plt.figure(figsize=(10, 6.4), dpi=DPI)
+    _header(fig, "A股盘面", "指数、涨跌家数与短线情绪", f"交易日 {asof} ｜ 红涨绿跌")
+    w, h, gap = 0.228, 0.105, 0.0107
+    for i, (name, df) in enumerate(indices[:8]):
+        close, prev = df["close"].iloc[-1], df["close"].iloc[-2]
+        r, c = divmod(i, 4)
+        _small_tile(fig, 0.025 + c * (w + gap), 0.745 - r * (h + 0.015), w, h, name, close, (close / prev - 1) * 100)
+
+    # 左下：涨跌家数
+    ax = fig.add_axes([0.07, 0.11, 0.37, 0.4])
+    up, dn = breadth.get("上涨", 0), breadth.get("下跌", 0)
+    cats = [("涨停", breadth.get("涨停", 0), T["up"]), ("上涨", up, T["up"]), ("平盘", breadth.get("平盘", 0), T["muted"]),
+            ("下跌", dn, T["down"]), ("跌停", breadth.get("跌停", 0), T["down"])]
+    ax.bar([c[0] for c in cats], [c[1] for c in cats], color=[c[2] for c in cats], width=0.6, edgecolor=T["panel"], lw=2)
+    for i, (_, v, _) in enumerate(cats):
+        ax.text(i, v, f"{v:.0f}", ha="center", va="bottom", fontsize=9)
+    ax.set_ylim(0, max(c[1] for c in cats) * 1.18 or 1)
+    ax.set_title(f"涨跌家数：上涨占比 {up / max(1, up + dn) * 100:.0f}%", fontsize=9.5, color=T["text2"], loc="left")
+    _style_ax(ax)
+    ax.grid(axis="x", visible=False)
+    ax.grid(axis="y", color=T["grid"], lw=0.6)
+    ax.tick_params(axis="x", labelsize=9, colors=T["text"])
+
+    # 右下：连板梯队
+    ax2 = fig.add_axes([0.6, 0.11, 0.375, 0.4])
+    if len(zt):
+        vc = zt["连板数"].clip(upper=5).value_counts().reindex([1, 2, 3, 4, 5], fill_value=0)
+        labels = ["首板", "2 板", "3 板", "4 板", "5 板+"]
+        ax2.barh(labels[::-1], vc.values[::-1], color=T["up"], height=0.6, edgecolor=T["panel"], lw=2)
+        mx = max(vc.max(), 1)
+        for i, v in enumerate(vc.values[::-1]):
+            ax2.text(v + mx * 0.03, i, f"{v}", va="center", fontsize=9)
+        # 每档最高的一只
+        tops = zt.sort_values("连板数", ascending=False).groupby(zt["连板数"].clip(upper=5)).head(1)
+        for _, r in tops.iterrows():
+            lv = int(min(r["连板数"], 5))
+            if lv >= 2:
+                ax2.text(mx * 1.22, 5 - lv, str(r["名称"]), va="center", fontsize=8, color=T["text2"])
+        ax2.set_xlim(0, mx * 1.6)
+        seal = len(zt) / max(1, len(zt) + len(zb)) * 100
+        ax2.set_title(f"连板梯队：涨停 {len(zt)}，炸板 {len(zb)}，封板率 {seal:.0f}%", fontsize=9.5, color=T["text2"], loc="left")
+    _style_ax(ax2)
+    ax2.tick_params(axis="y", labelsize=9, colors=T["text"])
+    _footer(fig, "新浪财经指数、乐咕乐股、东方财富涨停池与炸板池（经 akshare）")
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+
+
+def sector_quadrant_card(ind: pd.DataFrame, zt: pd.DataFrame, out_path):
+    """行业四象限：横轴涨跌幅，纵轴主力净流入。右侧：涨停最集中的行业。"""
+    ind = ind.dropna(subset=["涨跌幅", "净流入"]).copy()
+    fig = plt.figure(figsize=(10, 6.4), dpi=DPI)
+    n_up = int((ind["涨跌幅"] > 0).sum())
+    _header(fig, "板块结构", "钱去了哪：行业四象限",
+            f"{len(ind)} 个同花顺行业，{n_up} 个上涨 ｜ 横轴当日涨跌幅，纵轴主力净流入（亿元）")
+    ax = fig.add_axes([0.07, 0.1, 0.6, 0.74])
+    x, y = ind["涨跌幅"], ind["净流入"]
+    q = (x > 0) & (y > 0)
+    f = (x < 0) & (y < 0)
+    col = [T["up"] if a else T["down"] if b else T["muted"] for a, b in zip(q, f)]
+    ax.scatter(x, y, s=34, c=col, edgecolor=T["panel"], linewidth=1.2, zorder=3, alpha=0.95)
+    ax.axhline(0, color=T["text2"], lw=0.8)
+    ax.axvline(0, color=T["text2"], lw=0.8)
+    def lims(v):
+        lo, hi = min(v.min(), 0), max(v.max(), 0)
+        span = hi - lo or 1
+        lo, hi = min(lo, -span * 0.18), max(hi, span * 0.18)  # 两侧至少各留 18%，四个象限都看得见
+        return lo - span * 0.08, hi + span * 0.08
+    ax.set_xlim(*lims(x))
+    ax.set_ylim(*lims(y))
+    xl = ax.get_xlim()[1] - ax.get_xlim()[0]
+    yl = ax.get_ylim()[1] - ax.get_ylim()[0]
+    for tx, ty, t, ha, va in ((0.98, 0.97, "资金进攻\n涨 + 净流入", "right", "top"),
+                              (0.02, 0.03, "资金出逃\n跌 + 净流出", "left", "bottom"),
+                              (0.98, 0.03, "上涨但流出\n警惕拉高出货", "right", "bottom"),
+                              (0.02, 0.97, "下跌但流入\n逆势承接", "left", "top")):
+        ax.text(tx, ty, t, transform=ax.transAxes, ha=ha, va=va, fontsize=8, color=T["muted"], linespacing=1.4)
+    # 只标注最显著的行业，避免一片文字
+    pick = set(ind.nlargest(3, "涨跌幅").index) | set(ind.nsmallest(3, "涨跌幅").index)         | set(ind.nlargest(3, "净流入").index) | set(ind.nsmallest(4, "净流入").index)
+    lab = ind.loc[sorted(pick)]
+    placed = []
+    for _, r in lab.sort_values("净流入").iterrows():
+        px, py = r["涨跌幅"], r["净流入"]
+        dy = 0
+        for qx, qy in placed:
+            if abs(qx - px) < xl * 0.11 and abs(qy - (py + dy)) < yl * 0.035:
+                dy += yl * 0.035
+        placed.append((px, py + dy))
+        right = px > ax.get_xlim()[0] + xl * 0.75
+        ax.annotate(r["板块"], (px, py), xytext=(px + (-1 if right else 1) * xl * 0.015, py + dy), fontsize=8,
+                    color=T["text"], ha="right" if right else "left",
+                    va="center", arrowprops=dict(arrowstyle="-", color=T["grid"], lw=0.6) if dy else None)
+    ax.set_xlabel("当日涨跌幅（%）", fontsize=8.5)
+    ax.set_ylabel("主力净流入（亿元）", fontsize=8.5)
+    _style_ax(ax)
+    ax.grid(axis="y", color=T["grid"], lw=0.6)
+
+    # 右：涨停最集中的行业
+    ax2 = fig.add_axes([0.80, 0.1, 0.175, 0.74])
+    if len(zt) and "所属行业" in zt:
+        vc = zt["所属行业"].value_counts().head(10)[::-1]
+        ax2.barh(vc.index, vc.values, color=T["up"], height=0.6, edgecolor=T["panel"], lw=2)
+        for i, v in enumerate(vc.values):
+            ax2.text(v + 0.2, i, str(v), va="center", fontsize=8.5)
+        ax2.set_xlim(0, vc.max() * 1.35)
+    ax2.set_title("涨停最集中的行业", fontsize=9.5, color=T["text2"], loc="left")
+    _style_ax(ax2)
+    ax2.set_xticks([])
+    ax2.spines["bottom"].set_visible(False)
+    ax2.tick_params(axis="y", labelsize=8.5, colors=T["text"])
+    _footer(fig, "同花顺行业板块、东方财富涨停池（经 akshare）；涨停池行业分类与同花顺不完全一致")
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
