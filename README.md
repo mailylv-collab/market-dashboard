@@ -1,0 +1,89 @@
+# 财经看板 + 新闻推送（第一版）
+
+A 股为主，美股其次，加上美国宏观。全部数据源免费，不用付费 API。**仅供研究，不构成投资建议。**
+
+## 三个命令
+
+用的 Python 是 `C:\Users\yuanl\python-3.15.0rc2-embed-amd64\python.exe`（下文简写为 `python`）。
+
+| 命令 | 做什么 | 建议频率 |
+|---|---|---|
+| `python run.py dashboard` | 拉数据，生成图卡和 `output/dashboard.html` | 随时 |
+| `python run.py news` | 抓一轮快讯，去重入库，打 P0/P1/P2 分级；加 `--telegram` 时推送新出现的 P0 | 每 10 分钟 |
+| `python run.py daily` | 收盘日报：在 dashboard 基础上多抓巨潮公告和新闻联播 | A 股收盘后 |
+
+`dashboard` 和 `daily` 加 `--telegram` 会把每张图卡做成一条 sendPhoto 消息（图在上、中文要点在下），再发一条"今日要闻"摘要。
+
+## 看板内容
+
+| 板块 | 内容 | 数据源 |
+|---|---|---|
+| A股总览 | 上证、深成、创业板、沪深300、科创50、中证1000、北证50、恒指；涨跌家数、涨停跌停、最高连板；上交所融资余额 | 新浪、乐咕乐股、东方财富涨停池、上交所（经 akshare） |
+| A股行业 | 同花顺行业涨跌前 10 / 后 10，附净流入和领涨股 | 同花顺（经 akshare） |
+| 今日要闻 | 近 24 小时 P0/P1 新闻，可按 P0、国内、美国筛选 | 财联社电报、东方财富、巨潮公告、新闻联播、美联储新闻稿、联邦公报 |
+| 美股与美国宏观 | 标普、纳指、VIX、10Y、10Y-2Y、高收益债利差、美元指数、WTI | FRED（无需 key） |
+| 美联储流动性 | H.4.1 总资产、准备金、TGA、逆回购、净流动性及周变动拆解 | FRED / 美联储 H.4.1 |
+| 13F 异动 | 关注机构的新进、加仓、减持、清仓 Top 8 | SEC EDGAR |
+
+配色：A 股按国内习惯红涨绿跌；美股资金流向用蓝表示注入、红表示抽水。所有数字都带 +/− 号，不只靠颜色区分。
+
+## 设置（全部可选）
+
+最简单的办法：把 `.env.example` 复制一份改名为 `.env`，填上真实值。`.env` 已写进 `.gitignore`，不会上传到 GitHub；云端运行改读仓库 Secrets 里的同名项。
+
+也可以设成 Windows 用户环境变量（环境变量优先于 `.env`）：
+
+```powershell
+[Environment]::SetEnvironmentVariable("TELEGRAM_BOT_TOKEN", "<BotFather 给的 token>", "User")
+[Environment]::SetEnvironmentVariable("TELEGRAM_CHAT_ID",   "<你的 chat id>", "User")
+[Environment]::SetEnvironmentVariable("SEC_USER_AGENT",     "<名字> <邮箱>", "User")   # 13F 需要，SEC 规定
+```
+
+设置后要重开 PowerShell 才生效。没设置 `SEC_USER_AGENT` 时会自动跳过 13F 板块。
+
+- **建 Telegram bot**：在 Telegram 里找 @BotFather，发 `/newbot` 拿到 token。然后给你的 bot 发一句话，打开 `https://api.telegram.org/bot<token>/getUpdates`，在返回内容里找到 `chat.id`。
+- **自选股**：在 `mdash/config.py` 的 `WATCHLIST` 里填名称或代码。新闻提到这些股票时会自动提级。
+- **13F 关注机构**：改 `mdash/config.py` 的 `FUNDS_13F`（SEC CIK 号）。
+- **分级规则**：改 `mdash/news.py` 的 `RULES`，格式是 `(正则, 分值, 标签)`。累计 ≥8 分为 P0，≥4 分为 P1。
+
+## 自动运行
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install_tasks.ps1
+```
+
+会注册 3 个 Windows 计划任务：每 10 分钟抓一轮快讯；北京时间工作日 15:45 跑 A 股收盘日报；纽约时间工作日 16:30 在美股收盘后刷新看板。时间会自动换算成本机时区（你的电脑在 UTC−6，所以分别是本地 01:45 和 15:30）。日志写在 `data/task.log`。程序内部判断"今天"和新闻时效一律用北京时间。电脑要开机并登录才会运行；需要 24 小时运行时可以迁到云服务器（GCP 免费的 e2-micro 就够）。
+
+## 在 GitHub 云端运行（不用开电脑）
+
+仓库里的 `.github/workflows/` 有两个定时任务，用的是 GitHub Actions 的免费额度：
+
+| 任务 | 时间 | 做什么 |
+|---|---|---|
+| news | 每 10 分钟 | 抓新闻，新出现的 P0 推送到 Telegram |
+| dashboard | 北京时间工作日 15:45；纽约时间 16:30 左右 | 生成看板，推送图卡；看板文件在运行页面的 Artifacts 里下载 |
+
+仓库是公开的，Actions 不限时长。若改成私有仓库，免费额度每月 2000 分钟，需要把 `news.yml` 改成每小时一次。公开仓库连续 60 天没有提交时，GitHub 会暂停定时任务，到 Actions 页面点一下即可恢复。在 Actions 页面可以随时点 "Run workflow" 手动运行。
+
+在仓库的 Settings → Secrets and variables → Actions 里添加以下 Secret（不加也能跑，只是不推送、没有 13F）：
+`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`SEC_USER_AGENT`
+
+## 文件
+
+```
+run.py              入口
+mdash/config.py     所有可调参数（指数、机构、自选股、配色）
+mdash/cn.py         A 股数据
+mdash/fetch.py      FRED 和 SEC 13F
+mdash/news.py       新闻抓取、分级、SQLite 去重（data/news.db）
+mdash/charts.py     matplotlib 图卡（同一张 PNG 用于看板和 Telegram）
+mdash/build.py      生成看板、推送
+tests/              单元测试：python -m pytest -q tests
+```
+
+## 已知限制
+
+- 东方财富 push2 行情接口容易限流，所以 A 股行情改用新浪和同花顺。行业数据是当日实时值，收盘后运行才是收盘数。
+- 北向资金自 2024 年起不再公布每日净买额，所以没有做北向板块。
+- 新闻分级是关键词规则版，没有接大模型，不做真正的摘要。接大模型 API 后可以生成中文要点、影响标的和更准确的分级。
+- 13F 有最多 45 天延迟，只含美股多头。金额按"股数变化 × 季末估算价"计算。
