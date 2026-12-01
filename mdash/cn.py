@@ -21,13 +21,25 @@ def _retry(fn, tries=3, wait=2.0):
     raise RuntimeError(f"{getattr(fn, '__name__', 'akshare')} 失败：{last}")
 
 
+def ak_fn(*names):
+    """akshare 会给接口改名：按顺序返回第一个存在的函数（新名在前，旧名兜底）。"""
+    import akshare as ak
+    for n in names:
+        f = getattr(ak, n, None)
+        if f is not None:
+            return f
+    raise AttributeError(f"akshare 里找不到：{names}")
+
+
 def index_daily(code: str) -> pd.DataFrame:
     """指数日线。code 例：sh000001 / sz399006 / bj899050；HSI 等港股指数用 hk: 前缀。"""
     import akshare as ak
     if code.startswith("hk:"):
-        df = _retry(lambda: ak.stock_hk_index_daily_sina(symbol=code[3:]))
+        f = ak_fn("index_hk_daily_sina", "stock_hk_index_daily_sina")
+        df = _retry(lambda: f(symbol=code[3:]))
     else:
-        df = _retry(lambda: ak.stock_zh_index_daily(symbol=code))
+        f = ak_fn("index_zh_daily_sina", "stock_zh_index_daily")
+        df = _retry(lambda: f(symbol=code))
     df["date"] = pd.to_datetime(df["date"])
     return df.set_index("date")[["open", "high", "low", "close", "volume"]].astype(float)
 

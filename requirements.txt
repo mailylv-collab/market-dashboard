@@ -1,4 +1,4 @@
-akshare>=1.20
+akshare==1.20.34   # 固定在已测试版本；升级前先本地跑一遍
 pandas>=2.2
 matplotlib>=3.9
 requests>=2.32

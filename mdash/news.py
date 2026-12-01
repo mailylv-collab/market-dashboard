@@ -105,8 +105,8 @@ def _item(source, market, title, content, url, ts):
 
 
 def src_cls():
-    import akshare as ak
-    df = ak.stock_info_global_cls(symbol="全部")
+    from .cn import ak_fn
+    df = ak_fn("stock_news_global_cls", "stock_info_global_cls")(symbol="全部")
     out = []
     for r in df.itertuples():
         c = str(r.内容)
@@ -117,8 +117,8 @@ def src_cls():
 
 
 def src_em():
-    import akshare as ak
-    df = ak.stock_info_global_em()
+    from .cn import ak_fn
+    df = ak_fn("stock_news_global_em", "stock_info_global_em")()
     return [_item("东方财富", "CN", r.标题, r.摘要, r.链接, str(r.发布时间)) for r in df.itertuples()]
 
 
