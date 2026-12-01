@@ -54,16 +54,20 @@ powershell -ExecutionPolicy Bypass -File .\install_tasks.ps1
 
 会注册 3 个 Windows 计划任务：每 10 分钟抓一轮快讯；北京时间工作日 15:45 跑 A 股收盘日报；纽约时间工作日 16:30 在美股收盘后刷新看板。时间会自动换算成本机时区（你的电脑在 UTC−6，所以分别是本地 01:45 和 15:30）。日志写在 `data/task.log`。程序内部判断"今天"和新闻时效一律用北京时间。电脑要开机并登录才会运行；需要 24 小时运行时可以迁到云服务器（GCP 免费的 e2-micro 就够）。
 
-## 在 GitHub 云端运行（不用开电脑）
+## 在线访问与云端运行（不用开电脑）
 
-仓库里的 `.github/workflows/` 有两个定时任务，用的是 GitHub Actions 的免费额度：
+**网址：https://mailylv-collab.github.io/market-dashboard/** （公开，手机电脑都能打开）
 
-| 任务 | 时间 | 做什么 |
-|---|---|---|
-| news | 每 10 分钟 | 抓新闻，新出现的 P0 推送到 Telegram |
-| dashboard | 北京时间工作日 15:45；纽约时间 16:30 左右 | 生成看板，推送图卡；看板文件在运行页面的 Artifacts 里下载 |
+`.github/workflows/update.yml` 用 GitHub Actions 自动运行：
 
-仓库是公开的，Actions 不限时长。若改成私有仓库，免费额度每月 2000 分钟，需要把 `news.yml` 改成每小时一次。公开仓库连续 60 天没有提交时，GitHub 会暂停定时任务，到 Actions 页面点一下即可恢复。在 Actions 页面可以随时点 "Run workflow" 手动运行。
+| 时间 | 做什么 |
+|---|---|
+| 每 10 分钟 | 抓新闻，推送新 P0；重新生成看板并发布到网址 |
+| 北京时间工作日 15:45 | A 股收盘日报（含公告、新闻联播），图卡推送到 Telegram |
+| 纽约时间 16:30 左右 | 美股收盘后刷新，图卡推送到 Telegram |
+| 代码推送到 main 时 | 立即重新发布网页 |
+
+在 Actions 页面可以随时点 "Run workflow" 手动运行。公开仓库的 Actions 不限时长；若 60 天没有提交，GitHub 会暂停定时任务，到 Actions 页面点一下即可恢复。
 
 在仓库的 Settings → Secrets and variables → Actions 里添加以下 Secret（不加也能跑，只是不推送、没有 13F）：
 `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`SEC_USER_AGENT`

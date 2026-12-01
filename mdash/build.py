@@ -174,6 +174,7 @@ document.querySelector('.filters button')?.classList.add('on');
 </script>
 </body></html>"""
     (OUTPUT_DIR / "dashboard.html").write_text(page, encoding="utf-8")
+    (OUTPUT_DIR / "index.html").write_text(page, encoding="utf-8")  # GitHub Pages 首页
 
 
 # ================================================================ 主流程
