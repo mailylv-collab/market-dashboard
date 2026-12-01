@@ -11,8 +11,8 @@ import pandas as pd  # noqa: E402
 
 from .config import DISCLAIMER, THEME as T  # noqa: E402
 
-# 中文字体：Windows 用微软雅黑；GCP/Linux 装 fonts-noto-cjk 后用 Noto Sans CJK
-_CJK = ["Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "SimHei", "PingFang SC"]
+# 中文字体：Windows 用微软雅黑；Linux（GitHub Actions）用文泉驿微米黑或 Noto Sans CJK
+_CJK = ["Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Micro Hei", "Noto Sans SC", "Source Han Sans SC", "SimHei", "PingFang SC"]
 _have = {f.name for f in font_manager.fontManager.ttflist}
 plt.rcParams.update({
     "font.family": "sans-serif",
