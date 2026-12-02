@@ -1,4 +1,4 @@
-# 一个任务管全部：抓新闻 → 推送新 P0 → 生成看板 → 发布到 GitHub Pages
+# 一个任务管全部：抓新闻 → 推送新 P0 → 生成看板 → 发布到 GitHub Pages & 同步 AtomGit Space
 #   网址：https://mailylv-collab.github.io/market-dashboard/
 #   每 10 分钟一次；代码推送到 main 后也会立即重新发布。
 #   A 股收盘（北京时间 15:45）跑日报并把图卡推送到 Telegram；美股收盘（纽约时间 16:30 左右）再推送一次。
@@ -83,6 +83,26 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: output/
+
+      - name: 同步静态产物到 AtomGit Space
+        continue-on-error: true
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+        run: |
+          if [ -z "$ATOMGIT_TOKEN" ]; then
+            echo "ATOMGIT_TOKEN not set, skip AtomGit Space sync"
+            exit 0
+          fi
+          TMP_DIR=$(mktemp -d)
+          cp -r output/. "$TMP_DIR/"
+          cd "$TMP_DIR"
+          git init -q
+          git config user.name "gcw_X6NF4Siq"
+          git config user.email "axCm8X3pBX6ziOwL.gcw_X6NF4Siq@noreply.gitcode.com"
+          git add .
+          git commit -q -m "Update dashboard $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push -q --force "https://gcw_X6NF4Siq:${ATOMGIT_TOKEN}@atomgit.com/gcw_X6NF4Siq/market-dashboard-web.git" HEAD:main
+          rm -rf "$TMP_DIR"
 
   deploy:
     needs: build
